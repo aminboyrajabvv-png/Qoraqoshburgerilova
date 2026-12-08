@@ -1,0 +1,20 @@
+node_modules/
+*.log
+.env
+server/data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+# Android: imzo fayllari va parollar hech qachon repoga qo'shilmaydi
+keystore.properties
+*.jks
+*.keystore
+android/local.properties
+android/.gradle/
+android/build/
+android/app/build/
+android/app/release/
+android/capacitor-cordova-android-plugins/
+android/app/src/main/assets/public/
+android/app/src/main/assets/capacitor.config.json
+android/app/src/main/assets/capacitor.plugins.json

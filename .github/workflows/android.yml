@@ -1,0 +1,98 @@
+name: Android APK / AAB
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_code:
+        description: "versionCode (har yangi Play yuklash uchun oshirib boring). Bo'sh = run raqami"
+        required: false
+      version_name:
+        description: "versionName, masalan 1.0.1"
+        required: false
+        default: "1.0.0"
+  push:
+    tags: ["v*"]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      API_BASE: ${{ vars.API_BASE }}
+      SHARE_URL: ${{ vars.SHARE_URL }}
+      HAS_KEYSTORE: ${{ secrets.QB_KEYSTORE_BASE64 != '' }}
+      QB_VERSION_CODE: ${{ inputs.version_code || github.run_number }}
+      QB_VERSION_NAME: ${{ inputs.version_name || '1.0.0' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Tekshirish — API_BASE berilganmi
+        run: |
+          if [ -z "$API_BASE" ]; then
+            echo "::error::Repository variable API_BASE yo'q. Settings → Secrets and variables → Actions → Variables → API_BASE = https://sizning-server.uz"
+            exit 1
+          fi
+          case "$API_BASE" in https://*) ;; *) echo "::error::API_BASE https:// bilan boshlanishi kerak"; exit 1;; esac
+
+      - run: npm ci
+
+      - name: Server testlari
+        run: npm run test:server
+
+      - name: Veb qatlamni yig'ish va config.js yozish
+        run: |
+          python3 tools/patch_app.py
+          cat > www/config.js <<JS
+          window.QB_CONFIG = { API_BASE: "${API_BASE%/}", SHARE_URL: "${SHARE_URL}", PRIVACY_URL: "" };
+          JS
+          node --check www/app.js
+          cat www/config.js
+
+      - run: npx cap sync android
+
+      - name: Debug APK
+        working-directory: android
+        run: ./gradlew --no-daemon assembleDebug
+
+      - name: Imzo kalitini tiklash (faqat secrets bor bo'lsa)
+        if: env.HAS_KEYSTORE == 'true'
+        run: |
+          echo "${{ secrets.QB_KEYSTORE_BASE64 }}" | base64 -d > "$RUNNER_TEMP/qb-release.jks"
+          echo "QB_KEYSTORE_FILE=$RUNNER_TEMP/qb-release.jks" >> "$GITHUB_ENV"
+          echo "QB_KEYSTORE_PASSWORD=${{ secrets.QB_KEYSTORE_PASSWORD }}" >> "$GITHUB_ENV"
+          echo "QB_KEY_ALIAS=${{ secrets.QB_KEY_ALIAS }}" >> "$GITHUB_ENV"
+          echo "QB_KEY_PASSWORD=${{ secrets.QB_KEY_PASSWORD }}" >> "$GITHUB_ENV"
+
+      - name: Imzolangan release APK va AAB
+        if: env.HAS_KEYSTORE == 'true'
+        working-directory: android
+        run: ./gradlew --no-daemon assembleRelease bundleRelease
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qoraqosh-burger-debug-apk
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: env.HAS_KEYSTORE == 'true'
+        with:
+          name: qoraqosh-burger-release
+          path: |
+            android/app/build/outputs/apk/release/*.apk
+            android/app/build/outputs/bundle/release/*.aab
+          if-no-files-found: error

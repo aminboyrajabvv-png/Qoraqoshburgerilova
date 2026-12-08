@@ -1,0 +1,27 @@
+# Render.com Blueprint. DIQQAT: SQLite uchun doimiy disk kerak — Render'da disk faqat pullik (Starter+) rejada mavjud.
+# Bepul rejada fayl tizimi har deployda o'chadi: buyurtmalar yo'qoladi. Boshqa variant: docs/SERVER.md (VPS + Docker).
+services:
+  - type: web
+    name: qoraqosh-burger-api
+    runtime: docker
+    plan: starter
+    healthCheckPath: /api/health
+    disk:
+      name: qb-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: SETUP_KEY
+        sync: false
+      - key: SECRET_PEPPER
+        generateValue: true
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_CHAT_IDS
+        sync: false
+      - key: CORS_ORIGINS
+        value: https://localhost,http://localhost,capacitor://localhost
+      - key: TRUST_PROXY
+        value: "1"
+      - key: DATA_DIR
+        value: /data

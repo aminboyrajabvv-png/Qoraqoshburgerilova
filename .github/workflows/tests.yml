@@ -1,0 +1,21 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  server-and-web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run test:server
+      - name: Veb qatlam yig'ilishi izchilmi
+        run: |
+          python3 tools/patch_app.py
+          git diff --exit-code www/app.js www/style.css || (echo "::error::www/ qayta yig'ilmagan: python3 tools/patch_app.py ni ishga tushirib commit qiling" && exit 1)

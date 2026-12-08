@@ -1,0 +1,9 @@
+node_modules
+android
+store
+tools
+docs
+.github
+server/data
+server/test
+*.md
