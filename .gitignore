@@ -9,6 +9,7 @@ server/data/
 keystore.properties
 *.jks
 *.keystore
+!android/app/debug.keystore
 android/local.properties
 android/.gradle/
 android/build/

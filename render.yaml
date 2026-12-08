@@ -5,6 +5,7 @@ services:
     name: qoraqosh-burger-api
     runtime: docker
     plan: starter
+    region: frankfurt
     healthCheckPath: /api/health
     disk:
       name: qb-data
