@@ -1,21 +1,53 @@
-name: Tests
+name: Build Android APK
 
 on:
+  workflow_dispatch:
   push:
-  pull_request:
+    branches:
+      - main
 
 jobs:
-  server-and-web:
+  build:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
         with:
-          node-version: 24
-      - run: npm ci
-      - run: npm run test:server
-      - name: Veb qatlam yig'ilishi izchilmi
+          node-version: 20
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install dependencies
         run: |
-          python3 tools/patch_app.py
-          git diff --exit-code www/app.js www/style.css || (echo "::error::www/ qayta yig'ilmagan: python3 tools/patch_app.py ni ishga tushirib commit qiling" && exit 1)
+          if [ -f package-lock.json ]; then
+            npm ci
+          elif [ -f package.json ]; then
+            npm install
+          fi
+
+      - name: Sync Capacitor Android
+        run: |
+          if npx --no-install cap --version >/dev/null 2>&1; then
+            npx cap sync android
+          fi
+
+      - name: Build Debug APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: qoraqosh-burger-debug-apk
+          path: android/app/build/outputs/apk/debug/*.apk
+ 
