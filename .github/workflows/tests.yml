@@ -50,4 +50,3 @@ jobs:
         with:
           name: qoraqosh-burger-debug-apk
           path: android/app/build/outputs/apk/debug/*.apk
- 
