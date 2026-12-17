@@ -1,0 +1,2475 @@
+$desktop = [Environment]::GetFolderPath("Desktop")
+if (Test-Path $desktop) { Set-Location $desktop }
+
+$project = "ultra-ninja-storm-3d"
+if (Test-Path $project) { Remove-Item -Recurse -Force $project }
+if (Test-Path "$project.zip") { Remove-Item -Force "$project.zip" }
+
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+
+function Add-GameFile($relPath, $content) {
+  $fullPath = Join-Path (Get-Location) (Join-Path $project $relPath)
+  $dir = Split-Path $fullPath -Parent
+  if (!(Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+  [System.IO.File]::WriteAllText($fullPath, $content, $utf8NoBom)
+}
+
+Add-GameFile ".gitignore" @'
+node_modules/
+dist/
+android/
+ios/
+.DS_Store
+*.log
+*.jks
+*.keystore
+*.p12
+*.mobileprovision
+'@
+
+Add-GameFile "package.json" @'
+{
+  "name": "ultra-ninja-storm-3d",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "3D Anime Ninja Fighting Game built with Three.js and Capacitor",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "vite build",
+    "preview": "vite preview --host",
+    "cap:sync": "npx cap sync",
+    "native:patch": "node scripts/configure-native.mjs"
+  },
+  "dependencies": {
+    "@capacitor/android": "^8.6.2",
+    "@capacitor/core": "^8.6.2",
+    "@capacitor/ios": "^8.6.2",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.6.2",
+    "vite": "^8.4.4"
+  }
+}
+'@
+
+Add-GameFile "vite.config.js" @'
+import { defineConfig } from 'vite';
+
+export default defineConfig({
+  base: './',
+  build: {
+    outDir: 'dist',
+    assetsInlineLimit: 0,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          three: ['three']
+        }
+      }
+    }
+  },
+  server: {
+    port: 5173
+  }
+});
+'@
+
+Add-GameFile "capacitor.config.json" @'
+{
+  "appId": "com.ultraninjastorm.game",
+  "appName": "Ultra Ninja Storm 3D",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#0b132b"
+  },
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#0b132b"
+  }
+}
+'@
+
+Add-GameFile "index.html" @'
+<!doctype html>
+<html lang="uz">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#0b132b" />
+    <title>ULTRA NINJA STORM 3D</title>
+  </head>
+  <body>
+    <div id="game-root">
+      <div id="canvas-container"></div>
+      <div id="touch-layer"></div>
+      <div id="hud-layer"></div>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
+'@
+
+Add-GameFile "README.md" @'
+# ULTRA NINJA STORM 3D
+
+Three.js + Capacitor (Android / iOS) asosida qurilayotgan 3D Anime Ninja Fighting Game.
+
+## Mahalliy Test
+npm install
+npm run dev
+
+## GitHub Actions APK Build
+Repository'ni main branch'ga push qiling -> Actions -> Android APK Build -> Artifacts.
+'@
+
+Add-GameFile "scripts/configure-native.mjs" @'
+import fs from 'node:fs';
+import path from 'node:path';
+
+const root = process.cwd();
+
+function patchAndroidManifest() {
+  const manifestPath = path.join(root, 'android', 'app', 'src', 'main', 'AndroidManifest.xml');
+  if (!fs.existsSync(manifestPath)) {
+    console.log('[native-patch] AndroidManifest.xml topilmadi, o‘tkazib yuborildi.');
+    return;
+  }
+
+  let xml = fs.readFileSync(manifestPath, 'utf8');
+
+  if (!xml.includes('android:screenOrientation')) {
+    xml = xml.replace(
+      /<activity([^>]*android:name="\.MainActivity"[^>]*)>/,
+      '<activity$1 android:screenOrientation="sensorLandscape">'
+    );
+  }
+
+  const requiredPermissions = [
+    'android.permission.INTERNET',
+    'android.permission.ACCESS_NETWORK_STATE',
+    'android.permission.ACCESS_WIFI_STATE',
+    'android.permission.CHANGE_WIFI_STATE',
+    'android.permission.CHANGE_WIFI_MULTICAST_STATE',
+    'android.permission.NEARBY_WIFI_DEVICES'
+  ];
+
+  for (const perm of requiredPermissions) {
+    if (!xml.includes(perm)) {
+      const extraAttr =
+        perm === 'android.permission.NEARBY_WIFI_DEVICES'
+          ? ' android:usesPermissionFlags="neverForLocation"'
+          : '';
+      xml = xml.replace(
+        '</manifest>',
+        `    <uses-permission android:name="${perm}"${extraAttr} />\n</manifest>`
+      );
+    }
+  }
+
+  fs.writeFileSync(manifestPath, xml, 'utf8');
+  console.log('[native-patch] AndroidManifest.xml muvaffaqiyatli yangilandi.');
+}
+
+function patchIosPlist() {
+  const plistPath = path.join(root, 'ios', 'App', 'App', 'Info.plist');
+  if (!fs.existsSync(plistPath)) {
+    console.log('[native-patch] Info.plist topilmadi, o‘tkazib yuborildi.');
+    return;
+  }
+
+  let plist = fs.readFileSync(plistPath, 'utf8');
+
+  if (!plist.includes('NSLocalNetworkUsageDescription')) {
+    plist = plist.replace(
+      '</dict>\n</plist>',
+      `  <key>NSLocalNetworkUsageDescription</key>\n  <string>Wi-Fi LAN multiplayer janglariga ulanish uchun lokal tarmoq ruxsati kerak.</string>\n  <key>NSBonjourServices</key>\n  <array>\n    <string>_ultraninja._tcp</string>\n    <string>_ultraninja._udp</string>\n  </array>\n</dict>\n</plist>`
+    );
+  }
+
+  fs.writeFileSync(plistPath, plist, 'utf8');
+  console.log('[native-patch] iOS Info.plist muvaffaqiyatli yangilandi.');
+}
+
+patchAndroidManifest();
+patchIosPlist();
+'@
+
+Add-GameFile ".github/workflows/android-build.yml" @'
+name: Android APK Build
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-android:
+    name: Build Debug APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+          cache: 'gradle'
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Build web bundle (Vite + Three.js)
+        run: npm run build
+
+      - name: Initialize & sync Capacitor Android
+        run: |
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+          node scripts/configure-native.mjs
+
+      - name: Grant execute permission for Gradle
+        run: chmod +x android/gradlew
+
+      - name: Build Android Debug APK
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ultra-ninja-storm-3d-debug-apk
+          path: android/app/build/outputs/apk/debug/*.apk
+          retention-days: 30
+'@
+
+Add-GameFile ".github/workflows/ios-build.yml" @'
+name: iOS Xcode Build
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-ios:
+    name: Build iOS Project (Unsigned CI Verification)
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Build web bundle (Vite + Three.js)
+        run: npm run build
+
+      - name: Initialize & sync Capacitor iOS
+        run: |
+          if [ ! -d "ios" ]; then
+            npx cap add ios
+          fi
+          npx cap sync ios
+          node scripts/configure-native.mjs
+
+      - name: Build iOS Simulator Verification
+        working-directory: ios/App
+        run: |
+          xcodebuild \
+            -project App.xcodeproj \
+            -scheme App \
+            -sdk iphonesimulator \
+            -configuration Debug \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+'@
+
+Add-GameFile "src/styles/main.css" @'
+:root {
+  --color-orange: #ff6b00;
+  --color-orange-glow: rgba(255, 107, 0, 0.45);
+  --color-navy: #0b132b;
+  --color-panel: rgba(11, 19, 43, 0.86);
+  --color-black: rgba(7, 10, 18, 0.92);
+  --color-leaf: #2d6a4f;
+  --color-red: #e63946;
+  --color-gold: #ffd166;
+  --color-white: #f8f9fa;
+  --color-muted: #9aa8c7;
+  --btn-scale: 1;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+html,
+body,
+#game-root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--color-navy);
+  font-family: 'Segoe UI', Roboto, system-ui, -apple-system, sans-serif;
+  color: var(--color-white);
+  touch-action: none;
+}
+
+#canvas-container {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+}
+
+#canvas-container canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+#touch-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+}
+
+#hud-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  pointer-events: none;
+}
+
+.hud-interactive {
+  pointer-events: auto;
+}
+
+.hud-topbar {
+  position: absolute;
+  top: max(10px, env(safe-area-inset-top));
+  left: max(12px, env(safe-area-inset-left));
+  right: max(12px, env(safe-area-inset-right));
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.profile-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--color-panel);
+  border: 1.5px solid rgba(255, 107, 0, 0.6);
+  border-left: 5px solid var(--color-orange);
+  border-radius: 10px;
+  padding: 8px 14px;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+}
+
+.profile-avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  background: linear-gradient(135deg, var(--color-orange), #b83b00);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 900;
+  font-size: 16px;
+  color: #fff;
+  border: 1.5px solid var(--color-gold);
+}
+
+.profile-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.profile-name-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.badge-lv {
+  background: var(--color-orange);
+  color: #000;
+  font-weight: 800;
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.badge-placeholder {
+  background: rgba(255, 209, 102, 0.16);
+  border: 1px solid var(--color-gold);
+  color: var(--color-gold);
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.xp-bar {
+  width: 140px;
+  height: 5px;
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 99px;
+  overflow: hidden;
+}
+
+.xp-fill {
+  height: 100%;
+  width: 15%;
+  background: linear-gradient(90deg, var(--color-orange), var(--color-gold));
+}
+
+.profile-coins {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-gold);
+}
+
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.telemetry-pill {
+  background: var(--color-black);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 11px;
+  font-family: monospace;
+  color: #9ef01a;
+  line-height: 1.3;
+}
+
+.icon-btn {
+  background: var(--color-panel);
+  border: 1.5px solid rgba(255, 255, 255, 0.22);
+  color: var(--color-white);
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.15s ease;
+}
+
+.icon-btn:active {
+  transform: scale(0.95);
+}
+
+.icon-btn.primary {
+  border-color: var(--color-orange);
+  background: linear-gradient(135deg, rgba(255, 107, 0, 0.28), var(--color-panel));
+}
+
+.hub-menu-strip {
+  position: absolute;
+  top: 72px;
+  left: max(12px, env(safe-area-inset-left));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mode-btn {
+  background: var(--color-panel);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-left: 3px solid var(--color-leaf);
+  color: var(--color-white);
+  padding: 7px 12px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 165px;
+  transition: all 0.15s ease;
+}
+
+.mode-btn:hover,
+.mode-btn:active {
+  border-left-color: var(--color-orange);
+  background: rgba(255, 107, 0, 0.2);
+}
+
+.mode-tag {
+  font-size: 9px;
+  color: var(--color-muted);
+  background: rgba(255, 255, 255, 0.08);
+  padding: 2px 5px;
+  border-radius: 4px;
+}
+
+.joystick-zone {
+  position: absolute;
+  bottom: max(20px, env(safe-area-inset-bottom));
+  left: max(24px, env(safe-area-inset-left));
+  width: calc(124px * var(--btn-scale));
+  height: calc(124px * var(--btn-scale));
+  pointer-events: auto;
+}
+
+.joystick-base {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: rgba(11, 19, 43, 0.55);
+  border: 2px solid rgba(255, 107, 0, 0.55);
+  position: relative;
+  backdrop-filter: blur(4px);
+}
+
+.joystick-thumb {
+  width: 44%;
+  height: 44%;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #ff9e44, var(--color-orange));
+  border: 2px solid #fff;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 14px var(--color-orange-glow);
+}
+
+.action-pad {
+  position: absolute;
+  bottom: max(18px, env(safe-area-inset-bottom));
+  right: max(18px, env(safe-area-inset-right));
+  width: calc(210px * var(--btn-scale));
+  height: calc(190px * var(--btn-scale));
+  pointer-events: none;
+}
+
+.storm-btn {
+  position: absolute;
+  pointer-events: auto;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.75);
+  color: #fff;
+  font-weight: 800;
+  font-size: calc(10px * var(--btn-scale));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  backdrop-filter: blur(4px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  transition: transform 0.08s ease;
+}
+
+.storm-btn:active,
+.storm-btn.active {
+  transform: scale(0.9);
+}
+
+.btn-attack {
+  width: calc(64px * var(--btn-scale));
+  height: calc(64px * var(--btn-scale));
+  right: calc(48px * var(--btn-scale));
+  bottom: calc(52px * var(--btn-scale));
+  background: radial-gradient(circle, #ff7b00, #c83e00);
+}
+
+.btn-jump {
+  width: calc(50px * var(--btn-scale));
+  height: calc(50px * var(--btn-scale));
+  right: calc(4px * var(--btn-scale));
+  bottom: calc(14px * var(--btn-scale));
+  background: radial-gradient(circle, #2ec4b6, #14746f);
+}
+
+.btn-guard {
+  width: calc(48px * var(--btn-scale));
+  height: calc(48px * var(--btn-scale));
+  right: calc(122px * var(--btn-scale));
+  bottom: calc(50px * var(--btn-scale));
+  background: radial-gradient(circle, #4361ee, #24348f);
+}
+
+.btn-chakra {
+  width: calc(52px * var(--btn-scale));
+  height: calc(52px * var(--btn-scale));
+  right: calc(62px * var(--btn-scale));
+  bottom: calc(124px * var(--btn-scale));
+  background: radial-gradient(circle, #00b4d8, #005f87);
+}
+
+.btn-jutsu {
+  width: calc(46px * var(--btn-scale));
+  height: calc(46px * var(--btn-scale));
+  right: calc(2px * var(--btn-scale));
+  bottom: calc(106px * var(--btn-scale));
+  background: radial-gradient(circle, #9b5de5, #4f1d8c);
+}
+
+.btn-ultimate {
+  width: calc(48px * var(--btn-scale));
+  height: calc(48px * var(--btn-scale));
+  right: calc(122px * var(--btn-scale));
+  bottom: calc(114px * var(--btn-scale));
+  background: radial-gradient(circle, #e63946, #780000);
+  border-color: var(--color-gold);
+}
+
+.btn-sub {
+  width: calc(42px * var(--btn-scale));
+  height: calc(42px * var(--btn-scale));
+  right: calc(64px * var(--btn-scale));
+  bottom: calc(2px * var(--btn-scale));
+  background: radial-gradient(circle, #8d99ae, #2b2d42);
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: rgba(5, 8, 16, 0.78);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  pointer-events: auto;
+}
+
+.modal-card {
+  width: min(560px, 100%);
+  max-height: 88vh;
+  overflow-y: auto;
+  background: var(--color-navy);
+  border: 2px solid var(--color-orange);
+  border-radius: 14px;
+  padding: 18px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+}
+
+.modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+  padding-bottom: 10px;
+  margin-bottom: 14px;
+}
+
+.modal-title {
+  margin: 0;
+  font-size: 18px;
+  color: var(--color-orange);
+}
+
+.setting-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 13px;
+}
+
+.setting-row select,
+.setting-row input[type='range'] {
+  background: #14213d;
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 6px;
+  padding: 5px 8px;
+}
+
+.btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.hidden {
+  display: none !important;
+}
+'@
+
+Add-GameFile "src/core/EventBus.js" @'
+export class EventBus {
+  constructor() {
+    this.listeners = new Map();
+  }
+
+  on(event, callback) {
+    if (!this.listeners.has(event)) {
+      this.listeners.set(event, new Set());
+    }
+    this.listeners.get(event).add(callback);
+    return () => this.off(event, callback);
+  }
+
+  off(event, callback) {
+    const set = this.listeners.get(event);
+    if (set) {
+      set.delete(callback);
+    }
+  }
+
+  emit(event, payload) {
+    const set = this.listeners.get(event);
+    if (!set) return;
+    for (const cb of set) {
+      cb(payload);
+    }
+  }
+}
+'@
+
+Add-GameFile "src/core/DeviceProfiler.js" @'
+export function detectDeviceCapabilities() {
+  const ua = navigator.userAgent || '';
+  const isMobile = /Android|iPhone|iPad|iPod/i.test(ua);
+  const cores = navigator.hardwareConcurrency || 4;
+  const memoryGB = navigator.deviceMemory || 4;
+  const dpr = window.devicePixelRatio || 1;
+
+  let recommendedQuality = 'HIGH';
+  if (isMobile && (cores <= 4 || memoryGB <= 3)) {
+    recommendedQuality = 'MEDIUM';
+  } else if (!isMobile && cores >= 8 && memoryGB >= 8) {
+    recommendedQuality = 'ULTRA';
+  } else if (isMobile && cores >= 8 && memoryGB >= 6 && dpr >= 2) {
+    recommendedQuality = 'HIGH';
+  }
+
+  return {
+    isMobile,
+    cores,
+    memoryGB,
+    dpr,
+    recommendedQuality,
+    recommendedFps: 60
+  };
+}
+'@
+
+Add-GameFile "src/storage/SaveManager.js" @'
+const STORAGE_KEY = 'ultra_ninja_storm_3d_save_v1';
+const SCHEMA_VERSION = 1;
+
+export function createDefaultSave(recommendedQuality = 'HIGH') {
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    profile: {
+      playerName: 'Shinobi-01',
+      selectedCharacter: 'naruto_placeholder',
+      coins: 500,
+      totalWins: 0,
+      totalLosses: 0,
+      rankStage: 1
+    },
+    characters: {
+      naruto_placeholder: {
+        level: 1,
+        xp: 0,
+        xpToNext: 100
+      }
+    },
+    settings: {
+      language: 'uz',
+      graphics: recommendedQuality,
+      targetFps: 60,
+      audio: {
+        master: 0.8,
+        music: 0.6,
+        sfx: 0.85,
+        voice: 0.85,
+        muted: false
+      },
+      controls: {
+        buttonScale: 1.0,
+        cameraSensitivity: 1.0
+      }
+    }
+  };
+}
+
+export class SaveManager {
+  constructor(recommendedQuality = 'HIGH') {
+    this.recommendedQuality = recommendedQuality;
+    this.data = this.load();
+  }
+
+  load() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) {
+        const fresh = createDefaultSave(this.recommendedQuality);
+        this.save(fresh);
+        return fresh;
+      }
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || parsed.schemaVersion !== SCHEMA_VERSION) {
+        const fresh = createDefaultSave(this.recommendedQuality);
+        this.save(fresh);
+        return fresh;
+      }
+      return parsed;
+    } catch {
+      return createDefaultSave(this.recommendedQuality);
+    }
+  }
+
+  save(nextData = this.data) {
+    this.data = nextData;
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.data));
+      return true;
+    } catch (err) {
+      console.warn('[SaveManager] Saqlashda xatolik:', err);
+      return false;
+    }
+  }
+
+  reset() {
+    const fresh = createDefaultSave(this.recommendedQuality);
+    this.save(fresh);
+    return fresh;
+  }
+
+  exportBackup() {
+    return JSON.stringify(this.data, null, 2);
+  }
+
+  importBackup(jsonText) {
+    const parsed = JSON.parse(jsonText);
+    if (!parsed || parsed.schemaVersion !== SCHEMA_VERSION || !parsed.settings || !parsed.profile) {
+      throw new Error('Save fayl formati noto‘g‘ri.');
+    }
+    this.save(parsed);
+    return this.data;
+  }
+}
+'@
+
+Add-GameFile "src/settings/i18n.js" @'
+export const TRANSLATIONS = {
+  uz: {
+    placeholderTag: 'Phase 1 Rig',
+    settings: 'Sozlamalar',
+    close: 'Yopish',
+    language: 'Til',
+    graphics: 'Grafika',
+    targetFps: 'Maqsadli FPS',
+    masterVol: 'Umumiy ovoz',
+    sfxVol: 'Effekt ovozlari',
+    btnSize: 'Tugma o‘lchami',
+    camSens: 'Kamera sezgirligi',
+    resetSave: 'Progressni tiklash',
+    exportSave: 'Backup olish',
+    phaseNoticeTitle: 'Keyingi Bosqich Moduli',
+    phaseNoticeBody: 'Bu bo‘lim hozircha ishlab chiqish rejasida. Hozir Phase 1 (Dvigatel + Konoha Hub + Harakat + Android CI) faol.',
+    modes: {
+      rank: 'Rank Rejimi',
+      classic: 'Classic Jang',
+      lan: 'LAN Multiplayer',
+      training: 'Training',
+      shop: 'Do‘kon',
+      missions: 'Vazifalar',
+      profile: 'Profil'
+    },
+    controls: {
+      atk: 'ATK',
+      jmp: 'SAKR',
+      grd: 'HIM',
+      chk: 'CHAKRA',
+      jut: 'JUTSU',
+      ult: 'ULT',
+      sub: 'ALM'
+    }
+  },
+  ru: {
+    placeholderTag: 'Phase 1 Rig',
+    settings: 'Настройки',
+    close: 'Закрыть',
+    language: 'Язык',
+    graphics: 'Графика',
+    targetFps: 'Целевой FPS',
+    masterVol: 'Общая громкость',
+    sfxVol: 'Громкость эффектов',
+    btnSize: 'Размер кнопок',
+    camSens: 'Чувствительность камеры',
+    resetSave: 'Сбросить прогресс',
+    exportSave: 'Экспорт сохранения',
+    phaseNoticeTitle: 'Модуль следующей фазы',
+    phaseNoticeBody: 'Этот режим запланирован в следующих фазах. Сейчас активна Фаза 1 (Движок + Konoha Hub + Управление + Android CI).',
+    modes: {
+      rank: 'Ранг',
+      classic: 'Классика',
+      lan: 'LAN Мультиплеер',
+      training: 'Тренировка',
+      shop: 'Магазин',
+      missions: 'Миссии',
+      profile: 'Профиль'
+    },
+    controls: {
+      atk: 'АТК',
+      jmp: 'ПРЫЖ',
+      grd: 'БЛОК',
+      chk: 'ЧАКРА',
+      jut: 'ДЗЮЦУ',
+      ult: 'УЛЬТ',
+      sub: 'ЗАМ'
+    }
+  },
+  en: {
+    placeholderTag: 'Phase 1 Rig',
+    settings: 'Settings',
+    close: 'Close',
+    language: 'Language',
+    graphics: 'Graphics',
+    targetFps: 'Target FPS',
+    masterVol: 'Master Volume',
+    sfxVol: 'SFX Volume',
+    btnSize: 'Button Size',
+    camSens: 'Camera Sensitivity',
+    resetSave: 'Reset Progress',
+    exportSave: 'Export Backup',
+    phaseNoticeTitle: 'Upcoming Phase Module',
+    phaseNoticeBody: 'This mode is scheduled for upcoming development phases. Phase 1 (3D Engine + Konoha Hub + Touch Controls + Android CI) is active now.',
+    modes: {
+      rank: 'Rank Mode',
+      classic: 'Classic Battle',
+      lan: 'LAN Multiplayer',
+      training: 'Training',
+      shop: 'Shop',
+      missions: 'Missions',
+      profile: 'Profile'
+    },
+    controls: {
+      atk: 'ATK',
+      jmp: 'JMP',
+      grd: 'GRD',
+      chk: 'CHAKRA',
+      jut: 'JUTSU',
+      ult: 'ULT',
+      sub: 'SUB'
+    }
+  }
+};
+
+export function t(lang, path) {
+  const dict = TRANSLATIONS[lang] || TRANSLATIONS.uz;
+  return path.split('.').reduce((acc, part) => (acc && acc[part] !== undefined ? acc[part] : path), dict);
+}
+'@
+
+Add-GameFile "src/settings/SettingsManager.js" @'
+export class SettingsManager {
+  constructor(saveManager, eventBus) {
+    this.saveManager = saveManager;
+    this.eventBus = eventBus;
+  }
+
+  get settings() {
+    return this.saveManager.data.settings;
+  }
+
+  update(partial) {
+    const current = this.saveManager.data.settings;
+    const merged = {
+      ...current,
+      ...partial,
+      audio: { ...current.audio, ...(partial.audio || {}) },
+      controls: { ...current.controls, ...(partial.controls || {}) }
+    };
+    this.saveManager.data.settings = merged;
+    this.saveManager.save();
+    this.eventBus.emit('settings:changed', merged);
+    return merged;
+  }
+}
+'@
+
+Add-GameFile "src/engine/AnimeShaderFactory.js" @'
+import * as THREE from 'three';
+
+const gradientCache = new Map();
+
+export function createToonGradient(steps = 3) {
+  if (gradientCache.has(steps)) {
+    return gradientCache.get(steps);
+  }
+
+  const data = new Uint8Array(steps * 4);
+  for (let i = 0; i < steps; i++) {
+    const shade = Math.round(((i + 1) / steps) * 255);
+    const idx = i * 4;
+    data[idx] = shade;
+    data[idx + 1] = shade;
+    data[idx + 2] = shade;
+    data[idx + 3] = 255;
+  }
+
+  const tex = new THREE.DataTexture(data, steps, 1, THREE.RGBAFormat);
+  tex.minFilter = THREE.NearestFilter;
+  tex.magFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+
+  gradientCache.set(steps, tex);
+  return tex;
+}
+
+export function createAnimeMaterial(color, options = {}) {
+  const { steps = 3, emissive = 0x000000, emissiveIntensity = 0 } = options;
+  return new THREE.MeshToonMaterial({
+    color,
+    gradientMap: createToonGradient(steps),
+    emissive,
+    emissiveIntensity
+  });
+}
+
+export function createOutlineMesh(geometry, thickness = 0.025, color = 0x0b0d14) {
+  const mat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    uniforms: {
+      uThickness: { value: thickness },
+      uColor: { value: new THREE.Color(color) }
+    },
+    vertexShader: `
+      uniform float uThickness;
+      void main() {
+        vec3 extruded = position + normalize(normal) * uThickness;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(extruded, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor;
+      void main() {
+        gl_FragColor = vec4(uColor, 1.0);
+      }
+    `
+  });
+
+  const outline = new THREE.Mesh(geometry, mat);
+  outline.castShadow = false;
+  outline.receiveShadow = false;
+  outline.name = 'anime_outline';
+  return outline;
+}
+'@
+
+Add-GameFile "src/engine/RendererManager.js" @'
+import * as THREE from 'three';
+
+export const QUALITY_PRESETS = {
+  ULTRA: {
+    maxPixelRatio: 2.0,
+    shadowMapSize: 2048,
+    shadowType: THREE.PCFShadowMap,
+    shadowsEnabled: true,
+    antialias: true
+  },
+  HIGH: {
+    maxPixelRatio: 1.5,
+    shadowMapSize: 1024,
+    shadowType: THREE.PCFShadowMap,
+    shadowsEnabled: true,
+    antialias: true
+  },
+  MEDIUM: {
+    maxPixelRatio: 1.0,
+    shadowMapSize: 512,
+    shadowType: THREE.BasicShadowMap,
+    shadowsEnabled: true,
+    antialias: false
+  }
+};
+
+export class RendererManager {
+  constructor(container, quality = 'HIGH') {
+    this.container = container;
+    this.quality = quality;
+    const preset = QUALITY_PRESETS[quality] || QUALITY_PRESETS.HIGH;
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: preset.antialias,
+      powerPreference: 'high-performance'
+    });
+
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+
+    this.applyQuality(quality);
+    this.resize();
+
+    this.container.appendChild(this.renderer.domElement);
+    this._onResize = () => this.resize();
+    window.addEventListener('resize', this._onResize);
+  }
+
+  applyQuality(quality) {
+    this.quality = quality;
+    const preset = QUALITY_PRESETS[quality] || QUALITY_PRESETS.HIGH;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, preset.maxPixelRatio);
+    this.renderer.setPixelRatio(dpr);
+    this.renderer.shadowMap.enabled = preset.shadowsEnabled;
+    this.renderer.shadowMap.type = preset.shadowType;
+    this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  resize() {
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    this.renderer.setSize(w, h, false);
+  }
+
+  render(scene, camera) {
+    this.renderer.render(scene, camera);
+  }
+
+  getInfo() {
+    return this.renderer.info;
+  }
+
+  dispose() {
+    window.removeEventListener('resize', this._onResize);
+    this.renderer.dispose();
+    if (this.renderer.domElement.parentNode) {
+      this.renderer.domElement.parentNode.removeChild(this.renderer.domElement);
+    }
+  }
+}
+'@
+
+Add-GameFile "src/engine/PerformanceMonitor.js" @'
+export class PerformanceMonitor {
+  constructor() {
+    this.frames = 0;
+    this.lastSampleTime = performance.now();
+    this.fps = 60;
+    this.frameTimeMs = 16.7;
+    this.calls = 0;
+    this.triangles = 0;
+  }
+
+  sample(nowMs, rendererInfo) {
+    this.frames += 1;
+    const elapsed = nowMs - this.lastSampleTime;
+
+    if (elapsed >= 500) {
+      this.fps = Math.round((this.frames * 1000) / elapsed);
+      this.frameTimeMs = Number((elapsed / this.frames).toFixed(1));
+      this.frames = 0;
+      this.lastSampleTime = nowMs;
+
+      if (rendererInfo && rendererInfo.render) {
+        this.calls = rendererInfo.render.calls;
+        this.triangles = rendererInfo.render.triangles;
+      }
+    }
+
+    return {
+      fps: this.fps,
+      frameTimeMs: this.frameTimeMs,
+      calls: this.calls,
+      triangles: this.triangles
+    };
+  }
+}
+'@
+
+Add-GameFile "src/camera/ThirdPersonCamera.js" @'
+import * as THREE from 'three';
+
+export class ThirdPersonCamera {
+  constructor(camera, domElement) {
+    this.camera = camera;
+    this.domElement = domElement;
+
+    this.yaw = Math.PI;
+    this.pitch = 0.28;
+    this.distance = 6.2;
+    this.targetOffset = new THREE.Vector3(0, 1.35, 0);
+
+    this.currentLookAt = new THREE.Vector3();
+    this.desiredPos = new THREE.Vector3();
+    this.sensitivity = 1.0;
+
+    this.activePointerId = null;
+    this.lastX = 0;
+    this.lastY = 0;
+
+    this._bindEvents();
+  }
+
+  _bindEvents() {
+    this._onPointerDown = (e) => {
+      if (e.target !== this.domElement) return;
+      if (this.activePointerId !== null) return;
+      this.activePointerId = e.pointerId;
+      this.lastX = e.clientX;
+      this.lastY = e.clientY;
+    };
+
+    this._onPointerMove = (e) => {
+      if (e.pointerId !== this.activePointerId) return;
+      const dx = e.clientX - this.lastX;
+      const dy = e.clientY - this.lastY;
+      this.lastX = e.clientX;
+      this.lastY = e.clientY;
+
+      const factor = 0.0055 * this.sensitivity;
+      this.yaw -= dx * factor;
+      this.pitch = THREE.MathUtils.clamp(this.pitch + dy * factor, 0.06, 1.05);
+    };
+
+    this._onPointerUp = (e) => {
+      if (e.pointerId === this.activePointerId) {
+        this.activePointerId = null;
+      }
+    };
+
+    this._onWheel = (e) => {
+      this.distance = THREE.MathUtils.clamp(this.distance + e.deltaY * 0.004, 3.6, 11.0);
+    };
+
+    window.addEventListener('pointerdown', this._onPointerDown);
+    window.addEventListener('pointermove', this._onPointerMove);
+    window.addEventListener('pointerup', this._onPointerUp);
+    window.addEventListener('pointercancel', this._onPointerUp);
+    this.domElement.addEventListener('wheel', this._onWheel, { passive: true });
+  }
+
+  setSensitivity(val) {
+    this.sensitivity = val;
+  }
+
+  getYaw() {
+    return this.yaw;
+  }
+
+  update(dt, targetPosition) {
+    const focus = this.currentLookAt.copy(targetPosition).add(this.targetOffset);
+
+    const horizDist = this.distance * Math.cos(this.pitch);
+    const vertDist = this.distance * Math.sin(this.pitch);
+
+    this.desiredPos.set(
+      focus.x + Math.sin(this.yaw) * horizDist,
+      Math.max(0.6, focus.y + vertDist),
+      focus.z + Math.cos(this.yaw) * horizDist
+    );
+
+    const smooth = 1 - Math.exp(-12 * dt);
+    this.camera.position.lerp(this.desiredPos, smooth);
+    this.camera.lookAt(focus);
+  }
+
+  dispose() {
+    window.removeEventListener('pointerdown', this._onPointerDown);
+    window.removeEventListener('pointermove', this._onPointerMove);
+    window.removeEventListener('pointerup', this._onPointerUp);
+    window.removeEventListener('pointercancel', this._onPointerUp);
+    this.domElement.removeEventListener('wheel', this._onWheel);
+  }
+}
+'@
+
+Add-GameFile "src/characters/PlaceholderNinjaRig.js" @'
+import * as THREE from 'three';
+import { createAnimeMaterial, createOutlineMesh } from '../engine/AnimeShaderFactory.js';
+
+export class PlaceholderNinjaRig {
+  constructor() {
+    this.isPlaceholder = true;
+    this.group = new THREE.Group();
+    this.group.name = 'PlaceholderNinjaRig';
+
+    this.animTime = 0;
+    this.attackTimer = 0;
+
+    this._buildRig();
+  }
+
+  _addPart(parent, geometry, color, outlineThickness = 0.018) {
+    const mesh = new THREE.Mesh(geometry, createAnimeMaterial(color, { steps: 3 }));
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.add(createOutlineMesh(geometry, outlineThickness));
+    parent.add(mesh);
+    return mesh;
+  }
+
+  _buildRig() {
+    const orange = 0xff6b00;
+    const navy = 0x162447;
+    const skin = 0xf4c7a1;
+    const hairGold = 0xffd166;
+    const steel = 0xcad2c5;
+
+    this.pelvis = new THREE.Group();
+    this.pelvis.position.y = 0.92;
+    this.group.add(this.pelvis);
+
+    this.torsoPivot = new THREE.Group();
+    this.pelvis.add(this.torsoPivot);
+
+    const torsoGeo = new THREE.BoxGeometry(0.46, 0.56, 0.26);
+    const torsoMesh = this._addPart(this.torsoPivot, torsoGeo, orange, 0.02);
+    torsoMesh.position.y = 0.28;
+
+    const collarGeo = new THREE.BoxGeometry(0.48, 0.14, 0.28);
+    const collarMesh = this._addPart(this.torsoPivot, collarGeo, navy, 0.015);
+    collarMesh.position.y = 0.52;
+
+    this.headPivot = new THREE.Group();
+    this.headPivot.position.y = 0.62;
+    this.torsoPivot.add(this.headPivot);
+
+    const headGeo = new THREE.SphereGeometry(0.2, 16, 14);
+    const headMesh = this._addPart(this.headPivot, headGeo, skin, 0.018);
+    headMesh.position.y = 0.17;
+
+    const bandGeo = new THREE.CylinderGeometry(0.205, 0.205, 0.075, 16);
+    const bandMesh = this._addPart(this.headPivot, bandGeo, navy, 0.012);
+    bandMesh.position.y = 0.23;
+
+    const plateGeo = new THREE.BoxGeometry(0.16, 0.06, 0.03);
+    const plateMesh = this._addPart(this.headPivot, plateGeo, steel, 0.008);
+    plateMesh.position.set(0, 0.23, 0.2);
+
+    const spikeGeo = new THREE.ConeGeometry(0.08, 0.22, 6);
+    const spikeOffsets = [
+      [0, 0.37, 0.02, 0.1, 0],
+      [-0.12, 0.34, 0, 0.2, 0.45],
+      [0.12, 0.34, 0, 0.2, -0.45],
+      [-0.08, 0.35, -0.1, -0.4, 0.3],
+      [0.08, 0.35, -0.1, -0.4, -0.3]
+    ];
+    for (const [x, y, z, rx, rz] of spikeOffsets) {
+      const s = this._addPart(this.headPivot, spikeGeo, hairGold, 0.01);
+      s.position.set(x, y, z);
+      s.rotation.set(rx, 0, rz);
+    }
+
+    const armGeo = new THREE.BoxGeometry(0.14, 0.5, 0.14);
+    this.leftArm = new THREE.Group();
+    this.leftArm.position.set(-0.31, 0.5, 0);
+    this.torsoPivot.add(this.leftArm);
+    const lArmMesh = this._addPart(this.leftArm, armGeo, orange, 0.015);
+    lArmMesh.position.y = -0.22;
+
+    this.rightArm = new THREE.Group();
+    this.rightArm.position.set(0.31, 0.5, 0);
+    this.torsoPivot.add(this.rightArm);
+    const rArmMesh = this._addPart(this.rightArm, armGeo, orange, 0.015);
+    rArmMesh.position.y = -0.22;
+
+    const legGeo = new THREE.BoxGeometry(0.17, 0.88, 0.18);
+    this.leftLeg = new THREE.Group();
+    this.leftLeg.position.set(-0.12, 0, 0);
+    this.pelvis.add(this.leftLeg);
+    const lLegMesh = this._addPart(this.leftLeg, legGeo, navy, 0.015);
+    lLegMesh.position.y = -0.44;
+
+    this.rightLeg = new THREE.Group();
+    this.rightLeg.position.set(0.12, 0, 0);
+    this.pelvis.add(this.rightLeg);
+    const rLegMesh = this._addPart(this.rightLeg, legGeo, navy, 0.015);
+    rLegMesh.position.y = -0.44;
+
+    const auraGeo = new THREE.TorusGeometry(0.68, 0.035, 8, 28);
+    const auraMat = new THREE.MeshBasicMaterial({
+      color: 0x00d4ff,
+      transparent: true,
+      opacity: 0.0
+    });
+    this.chakraAura = new THREE.Mesh(auraGeo, auraMat);
+    this.chakraAura.rotation.x = Math.PI / 2;
+    this.chakraAura.position.y = 0.08;
+    this.group.add(this.chakraAura);
+  }
+
+  triggerAttack() {
+    this.attackTimer = 0.28;
+  }
+
+  update(dt, state) {
+    this.animTime += dt;
+    if (this.attackTimer > 0) {
+      this.attackTimer = Math.max(0, this.attackTimer - dt);
+    }
+
+    const s = 1 - Math.exp(-14 * dt);
+    const speed = state.speed || 0;
+    const isMoving = speed > 0.2;
+    const isSprinting = speed > 5.5;
+
+    let targetTorsoX = 0;
+    let targetLArmX = 0;
+    let targetRArmX = 0;
+    let targetLLegX = 0;
+    let targetRLegX = 0;
+    let targetPelvisY = 0.92;
+
+    if (!state.grounded) {
+      targetTorsoX = 0.18;
+      targetLArmX = -0.9;
+      targetRArmX = -0.9;
+      targetLLegX = 0.45;
+      targetRLegX = -0.35;
+    } else if (this.attackTimer > 0) {
+      targetTorsoX = 0.28;
+      targetRArmX = -1.7;
+      targetLArmX = 0.6;
+    } else if (state.guarding) {
+      targetTorsoX = 0.12;
+      targetLArmX = -1.25;
+      targetRArmX = -1.25;
+      targetPelvisY = 0.85;
+    } else if (isMoving) {
+      const freq = isSprinting ? 14 : 9;
+      const swing = Math.sin(this.animTime * freq);
+      targetLLegX = swing * (isSprinting ? 0.85 : 0.55);
+      targetRLegX = -swing * (isSprinting ? 0.85 : 0.55);
+      targetPelvisY = 0.92 + Math.abs(Math.cos(this.animTime * freq)) * 0.05;
+
+      if (isSprinting) {
+        targetTorsoX = 0.55;
+        targetLArmX = 1.05;
+        targetRArmX = 1.05;
+      } else {
+        targetTorsoX = 0.12;
+        targetLArmX = -swing * 0.45;
+        targetRArmX = swing * 0.45;
+      }
+    } else {
+      targetPelvisY = 0.92 + Math.sin(this.animTime * 2.4) * 0.02;
+      targetLArmX = 0.08 + Math.sin(this.animTime * 2.4) * 0.04;
+      targetRArmX = 0.08 - Math.sin(this.animTime * 2.4) * 0.04;
+    }
+
+    this.pelvis.position.y = THREE.MathUtils.lerp(this.pelvis.position.y, targetPelvisY, s);
+    this.torsoPivot.rotation.x = THREE.MathUtils.lerp(this.torsoPivot.rotation.x, targetTorsoX, s);
+    this.leftArm.rotation.x = THREE.MathUtils.lerp(this.leftArm.rotation.x, targetLArmX, s);
+    this.rightArm.rotation.x = THREE.MathUtils.lerp(this.rightArm.rotation.x, targetRArmX, s);
+    this.leftLeg.rotation.x = THREE.MathUtils.lerp(this.leftLeg.rotation.x, targetLLegX, s);
+    this.rightLeg.rotation.x = THREE.MathUtils.lerp(this.rightLeg.rotation.x, targetRLegX, s);
+
+    const targetAuraOpacity = state.chakraCharging ? 0.85 : 0.0;
+    this.chakraAura.material.opacity = THREE.MathUtils.lerp(
+      this.chakraAura.material.opacity,
+      targetAuraOpacity,
+      s
+    );
+    this.chakraAura.rotation.z += dt * 4.5;
+    const pulse = 1 + Math.sin(this.animTime * 10) * 0.1;
+    this.chakraAura.scale.set(pulse, pulse, 1);
+  }
+}
+'@
+
+Add-GameFile "src/scenes/KonohaHubScene.js" @'
+import * as THREE from 'three';
+import { createAnimeMaterial, createOutlineMesh } from '../engine/AnimeShaderFactory.js';
+
+export class KonohaHubScene {
+  constructor(quality = 'HIGH') {
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x6ec6ff);
+    this.scene.fog = new THREE.Fog(0x9be0ff, 55, 165);
+
+    this.colliders = [];
+    this.bounds = 54;
+
+    this._setupLighting(quality);
+    this._buildSkyDome();
+    this._buildGroundPlaza();
+    this._buildHokageBuilding();
+    this._buildKonohaShopsAndWalls();
+    this._buildInstancedTrees();
+  }
+
+  _setupLighting(quality) {
+    this.hemiLight = new THREE.HemisphereLight(0xcaf0f8, 0x4a5759, 1.1);
+    this.scene.add(this.hemiLight);
+
+    this.sunLight = new THREE.DirectionalLight(0xfff3d6, 2.2);
+    this.sunLight.position.set(28, 42, 24);
+    this.sunLight.castShadow = true;
+
+    const shadowMapSize = quality === 'ULTRA' ? 2048 : quality === 'HIGH' ? 1024 : 512;
+    this.sunLight.shadow.mapSize.set(shadowMapSize, shadowMapSize);
+    this.sunLight.shadow.camera.near = 5;
+    this.sunLight.shadow.camera.far = 120;
+    const d = 38;
+    this.sunLight.shadow.camera.left = -d;
+    this.sunLight.shadow.camera.right = d;
+    this.sunLight.shadow.camera.top = d;
+    this.sunLight.shadow.camera.bottom = -d;
+    this.sunLight.shadow.bias = -0.0005;
+
+    this.scene.add(this.sunLight);
+  }
+
+  applyQuality(quality) {
+    const size = quality === 'ULTRA' ? 2048 : quality === 'HIGH' ? 1024 : 512;
+    if (this.sunLight.shadow.mapSize.x !== size) {
+      this.sunLight.shadow.mapSize.set(size, size);
+      if (this.sunLight.shadow.map) {
+        this.sunLight.shadow.map.dispose();
+        this.sunLight.shadow.map = null;
+      }
+    }
+  }
+
+  _buildSkyDome() {
+    const skyGeo = new THREE.SphereGeometry(180, 24, 16);
+    const skyMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      uniforms: {
+        uTop: { value: new THREE.Color(0x1d6fa5) },
+        uHorizon: { value: new THREE.Color(0xbde8ff) }
+      },
+      vertexShader: `
+        varying vec3 vWorldPos;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uTop;
+        uniform vec3 uHorizon;
+        varying vec3 vWorldPos;
+        void main() {
+          float h = clamp(normalize(vWorldPos).y * 1.4, 0.0, 1.0);
+          gl_FragColor = vec4(mix(uHorizon, uTop, pow(h, 0.65)), 1.0);
+        }
+      `
+    });
+    this.scene.add(new THREE.Mesh(skyGeo, skyMat));
+  }
+
+  _createPlazaTexture() {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 512;
+    const ctx = canvas.getContext('2d');
+
+    ctx.fillStyle = '#d9c7a3';
+    ctx.fillRect(0, 0, 512, 512);
+
+    ctx.strokeStyle = 'rgba(110, 92, 68, 0.28)';
+    ctx.lineWidth = 3;
+    for (let x = 0; x <= 512; x += 64) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, 512);
+      ctx.stroke();
+    }
+    for (let y = 0; y <= 512; y += 64) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(512, y);
+      ctx.stroke();
+    }
+
+    ctx.strokeStyle = '#ff6b00';
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.arc(256, 256, 92, 0, Math.PI * 2);
+    ctx.stroke();
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(4, 4);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  _buildGroundPlaza() {
+    const grassGeo = new THREE.PlaneGeometry(240, 240);
+    const grassMat = createAnimeMaterial(0x4f9d69, { steps: 3 });
+    const grass = new THREE.Mesh(grassGeo, grassMat);
+    grass.rotation.x = -Math.PI / 2;
+    grass.position.y = -0.02;
+    grass.receiveShadow = true;
+    this.scene.add(grass);
+
+    const plazaGeo = new THREE.CylinderGeometry(28, 28, 0.12, 48);
+    const plazaMat = new THREE.MeshToonMaterial({
+      map: this._createPlazaTexture()
+    });
+    const plaza = new THREE.Mesh(plazaGeo, plazaMat);
+    plaza.position.y = -0.04;
+    plaza.receiveShadow = true;
+    this.scene.add(plaza);
+  }
+
+  _addBuilding(x, z, w, h, d, wallColor, roofColor) {
+    const group = new THREE.Group();
+    group.position.set(x, 0, z);
+
+    const wallGeo = new THREE.BoxGeometry(w, h, d);
+    const wall = new THREE.Mesh(wallGeo, createAnimeMaterial(wallColor));
+    wall.position.y = h / 2;
+    wall.castShadow = true;
+    wall.receiveShadow = true;
+    wall.add(createOutlineMesh(wallGeo, 0.05));
+    group.add(wall);
+
+    const roofGeo = new THREE.ConeGeometry(Math.max(w, d) * 0.78, h * 0.42, 4);
+    const roof = new THREE.Mesh(roofGeo, createAnimeMaterial(roofColor));
+    roof.position.y = h + h * 0.21;
+    roof.rotation.y = Math.PI / 4;
+    roof.castShadow = true;
+    roof.add(createOutlineMesh(roofGeo, 0.05));
+    group.add(roof);
+
+    this.scene.add(group);
+    this.colliders.push({
+      minX: x - w / 2 - 0.6,
+      maxX: x + w / 2 + 0.6,
+      minZ: z - d / 2 - 0.6,
+      maxZ: z + d / 2 + 0.6
+    });
+  }
+
+  _buildHokageBuilding() {
+    const x = 0;
+    const z = -22;
+    const group = new THREE.Group();
+    group.position.set(x, 0, z);
+
+    const bodyGeo = new THREE.CylinderGeometry(6.8, 7.4, 9.5, 20);
+    const body = new THREE.Mesh(bodyGeo, createAnimeMaterial(0xf2e9e4));
+    body.position.y = 4.75;
+    body.castShadow = true;
+    body.receiveShadow = true;
+    body.add(createOutlineMesh(bodyGeo, 0.07));
+    group.add(body);
+
+    const roofGeo = new THREE.ConeGeometry(8.2, 4.2, 20);
+    const roof = new THREE.Mesh(roofGeo, createAnimeMaterial(0xd62828));
+    roof.position.y = 11.4;
+    roof.castShadow = true;
+    roof.add(createOutlineMesh(roofGeo, 0.07));
+    group.add(roof);
+
+    const cliffGeo = new THREE.BoxGeometry(58, 26, 14);
+    const cliff = new THREE.Mesh(cliffGeo, createAnimeMaterial(0x8d6e63));
+    cliff.position.set(0, 13, -18);
+    cliff.receiveShadow = true;
+    group.add(cliff);
+
+    this.scene.add(group);
+    this.colliders.push({
+      minX: x - 7.8,
+      maxX: x + 7.8,
+      minZ: z - 7.8,
+      maxZ: z + 7.8
+    });
+  }
+
+  _buildKonohaShopsAndWalls() {
+    this._addBuilding(-18, -8, 7, 5.2, 6, 0xffe5b4, 0x2d6a4f);
+    this._addBuilding(18, -8, 7, 5.2, 6, 0xe8d5b7, 0xe76f51);
+    this._addBuilding(-20, 8, 6.5, 4.6, 6.5, 0xf4e4c1, 0x264653);
+    this._addBuilding(20, 8, 6.5, 4.6, 6.5, 0xf4e4c1, 0x2a9d8f);
+
+    this._addBuilding(-5.5, 27, 3.2, 8.5, 3.2, 0x3b6e4c, 0x1b4332);
+    this._addBuilding(5.5, 27, 3.2, 8.5, 3.2, 0x3b6e4c, 0x1b4332);
+  }
+
+  _buildInstancedTrees() {
+    const positions = [
+      [-14, 18], [14, 18], [-27, 19], [27, 19],
+      [-28, -2], [28, -2], [-26, -18], [26, -18],
+      [-12, -28], [12, -28], [-32, 12], [32, 12]
+    ];
+
+    const trunkGeo = new THREE.CylinderGeometry(0.38, 0.52, 3.2, 7);
+    const trunkMat = createAnimeMaterial(0x6c462b);
+    const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, positions.length);
+    trunkInst.castShadow = true;
+    trunkInst.receiveShadow = true;
+
+    const leavesGeo = new THREE.DodecahedronGeometry(2.3, 0);
+    const leavesMat = createAnimeMaterial(0x2d6a4f);
+    const leavesInst = new THREE.InstancedMesh(leavesGeo, leavesMat, positions.length);
+    leavesInst.castShadow = true;
+
+    const dummy = new THREE.Object3D();
+    positions.forEach(([tx, tz], i) => {
+      dummy.position.set(tx, 1.6, tz);
+      dummy.rotation.y = i * 0.7;
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      trunkInst.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(tx, 4.1, tz);
+      dummy.updateMatrix();
+      leavesInst.setMatrixAt(i, dummy.matrix);
+
+      this.colliders.push({
+        minX: tx - 0.85,
+        maxX: tx + 0.85,
+        minZ: tz - 0.85,
+        maxZ: tz + 0.85
+      });
+    });
+
+    this.scene.add(trunkInst);
+    this.scene.add(leavesInst);
+  }
+
+  resolveMovement(pos) {
+    pos.x = THREE.MathUtils.clamp(pos.x, -this.bounds, this.bounds);
+    pos.z = THREE.MathUtils.clamp(pos.z, -this.bounds, this.bounds);
+
+    for (const box of this.colliders) {
+      if (pos.x > box.minX && pos.x < box.maxX && pos.z > box.minZ && pos.z < box.maxZ) {
+        const dLeft = Math.abs(pos.x - box.minX);
+        const dRight = Math.abs(box.maxX - pos.x);
+        const dTop = Math.abs(pos.z - box.minZ);
+        const dBottom = Math.abs(box.maxZ - pos.z);
+        const min = Math.min(dLeft, dRight, dTop, dBottom);
+
+        if (min === dLeft) pos.x = box.minX;
+        else if (min === dRight) pos.x = box.maxX;
+        else if (min === dTop) pos.z = box.minZ;
+        else pos.z = box.maxZ;
+      }
+    }
+  }
+
+  dispose() {
+    this.scene.traverse((obj) => {
+      if (obj.geometry) obj.geometry.dispose();
+      if (obj.material) {
+        if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+        else obj.material.dispose();
+      }
+    });
+  }
+}
+'@
+
+Add-GameFile "src/audio/AudioEngine.js" @'
+export class AudioEngine {
+  constructor() {
+    this.ctx = null;
+    this.masterGain = null;
+    this.sfxGain = null;
+    this.volumes = { master: 0.8, music: 0.6, sfx: 0.85, voice: 0.85, muted: false };
+    this._unlockHandler = () => this.unlock();
+    window.addEventListener('pointerdown', this._unlockHandler, { passive: true });
+    window.addEventListener('keydown', this._unlockHandler, { passive: true });
+  }
+
+  unlock() {
+    if (!this.ctx) {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      this.ctx = new AudioCtx();
+      this.masterGain = this.ctx.createGain();
+      this.sfxGain = this.ctx.createGain();
+      this.sfxGain.connect(this.masterGain);
+      this.masterGain.connect(this.ctx.destination);
+      this.applySettings(this.volumes);
+    }
+    if (this.ctx && this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+  }
+
+  applySettings(audioSettings) {
+    this.volumes = { ...this.volumes, ...audioSettings };
+    if (!this.ctx || !this.masterGain) return;
+    const m = this.volumes.muted ? 0 : this.volumes.master;
+    this.masterGain.gain.setTargetAtTime(m, this.ctx.currentTime, 0.02);
+    this.sfxGain.gain.setTargetAtTime(this.volumes.sfx, this.ctx.currentTime, 0.02);
+  }
+
+  playTone(freqStart, freqEnd, duration = 0.12, type = 'triangle', gainLevel = 0.2) {
+    if (!this.ctx || this.ctx.state !== 'running' || this.volumes.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+
+    osc.type = type;
+    osc.frequency.setValueAtTime(freqStart, now);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(40, freqEnd), now + duration);
+
+    g.gain.setValueAtTime(gainLevel, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    osc.connect(g);
+    g.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + duration);
+  }
+
+  playSfx(kind) {
+    switch (kind) {
+      case 'jump':
+        this.playTone(220, 480, 0.14, 'sine', 0.18);
+        break;
+      case 'attack':
+        this.playTone(340, 110, 0.09, 'sawtooth', 0.16);
+        break;
+      case 'chakra':
+        this.playTone(180, 390, 0.18, 'sine', 0.12);
+        break;
+      case 'click':
+        this.playTone(540, 700, 0.06, 'triangle', 0.12);
+        break;
+      default:
+        break;
+    }
+  }
+
+  dispose() {
+    window.removeEventListener('pointerdown', this._unlockHandler);
+    window.removeEventListener('keydown', this._unlockHandler);
+    if (this.ctx) {
+      this.ctx.close().catch(() => {});
+    }
+  }
+}
+'@
+
+Add-GameFile "src/ui/TouchControls.js" @'
+import { t } from '../settings/i18n.js';
+
+export class TouchControls {
+  constructor(container, language = 'uz', buttonScale = 1.0) {
+    this.container = container;
+    this.language = language;
+
+    this.moveX = 0;
+    this.moveY = 0;
+    this.actions = {
+      attack: false,
+      jump: false,
+      guard: false,
+      chakra: false,
+      jutsu: false,
+      ultimate: false,
+      substitution: false
+    };
+
+    this.keys = new Set();
+    this.joyPointerId = null;
+
+    this._render();
+    this.setButtonScale(buttonScale);
+    this._bindEvents();
+  }
+
+  _render() {
+    this.container.innerHTML = `
+      <div class="joystick-zone" id="joy-zone">
+        <div class="joystick-base" id="joy-base">
+          <div class="joystick-thumb" id="joy-thumb"></div>
+        </div>
+      </div>
+      <div class="action-pad">
+        <button class="storm-btn btn-attack" data-act="attack">${t(this.language, 'controls.atk')}</button>
+        <button class="storm-btn btn-jump" data-act="jump">${t(this.language, 'controls.jmp')}</button>
+        <button class="storm-btn btn-guard" data-act="guard">${t(this.language, 'controls.grd')}</button>
+        <button class="storm-btn btn-chakra" data-act="chakra">${t(this.language, 'controls.chk')}</button>
+        <button class="storm-btn btn-jutsu" data-act="jutsu">${t(this.language, 'controls.jut')}</button>
+        <button class="storm-btn btn-ultimate" data-act="ultimate">${t(this.language, 'controls.ult')}</button>
+        <button class="storm-btn btn-sub" data-act="substitution">${t(this.language, 'controls.sub')}</button>
+      </div>
+    `;
+
+    this.joyBase = this.container.querySelector('#joy-base');
+    this.joyThumb = this.container.querySelector('#joy-thumb');
+  }
+
+  refreshLocale(language) {
+    this.language = language;
+    const map = {
+      attack: 'controls.atk',
+      jump: 'controls.jmp',
+      guard: 'controls.grd',
+      chakra: 'controls.chk',
+      jutsu: 'controls.jut',
+      ultimate: 'controls.ult',
+      substitution: 'controls.sub'
+    };
+    this.container.querySelectorAll('.storm-btn').forEach((btn) => {
+      const key = map[btn.dataset.act];
+      if (key) btn.textContent = t(language, key);
+    });
+  }
+
+  setButtonScale(scale) {
+    document.documentElement.style.setProperty('--btn-scale', String(scale));
+  }
+
+  _updateJoystickFromClient(clientX, clientY) {
+    const rect = this.joyBase.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const maxR = rect.width * 0.42;
+
+    let dx = clientX - cx;
+    let dy = clientY - cy;
+    const dist = Math.hypot(dx, dy);
+
+    if (dist > maxR) {
+      dx = (dx / dist) * maxR;
+      dy = (dy / dist) * maxR;
+    }
+
+    this.moveX = dx / maxR;
+    this.moveY = dy / maxR;
+    this.joyThumb.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+  }
+
+  _resetJoystick() {
+    this.joyPointerId = null;
+    this.moveX = 0;
+    this.moveY = 0;
+    this.joyThumb.style.transform = 'translate(-50%, -50%)';
+  }
+
+  _bindEvents() {
+    this.joyBase.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      this.joyPointerId = e.pointerId;
+      this.joyBase.setPointerCapture(e.pointerId);
+      this._updateJoystickFromClient(e.clientX, e.clientY);
+    });
+
+    this.joyBase.addEventListener('pointermove', (e) => {
+      if (e.pointerId === this.joyPointerId) {
+        this._updateJoystickFromClient(e.clientX, e.clientY);
+      }
+    });
+
+    const endJoy = (e) => {
+      if (e.pointerId === this.joyPointerId) {
+        this._resetJoystick();
+      }
+    };
+    this.joyBase.addEventListener('pointerup', endJoy);
+    this.joyBase.addEventListener('pointercancel', endJoy);
+
+    this.container.querySelectorAll('.storm-btn').forEach((btn) => {
+      const act = btn.dataset.act;
+      btn.addEventListener('pointerdown', (e) => {
+        e.stopPropagation();
+        this.actions[act] = true;
+        btn.classList.add('active');
+      });
+      const release = () => {
+        this.actions[act] = false;
+        btn.classList.remove('active');
+      };
+      btn.addEventListener('pointerup', release);
+      btn.addEventListener('pointercancel', release);
+      btn.addEventListener('pointerleave', release);
+    });
+
+    this._onKeyDown = (e) => this.keys.add(e.code);
+    this._onKeyUp = (e) => this.keys.delete(e.code);
+    window.addEventListener('keydown', this._onKeyDown);
+    window.addEventListener('keyup', this._onKeyUp);
+  }
+
+  getInputState() {
+    let kx = 0;
+    let ky = 0;
+    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) kx -= 1;
+    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) kx += 1;
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) ky -= 1;
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) ky += 1;
+
+    const kLen = Math.hypot(kx, ky);
+    if (kLen > 1) {
+      kx /= kLen;
+      ky /= kLen;
+    }
+
+    return {
+      moveX: Math.abs(this.moveX) > 0.08 ? this.moveX : kx,
+      moveY: Math.abs(this.moveY) > 0.08 ? this.moveY : ky,
+      sprint: this.keys.has('ShiftLeft') || Math.hypot(this.moveX, this.moveY) > 0.8,
+      attack: this.actions.attack || this.keys.has('KeyJ'),
+      jump: this.actions.jump || this.keys.has('Space'),
+      guard: this.actions.guard || this.keys.has('KeyK'),
+      chakra: this.actions.chakra || this.keys.has('KeyL'),
+      jutsu: this.actions.jutsu || this.keys.has('KeyU'),
+      ultimate: this.actions.ultimate || this.keys.has('KeyI'),
+      substitution: this.actions.substitution || this.keys.has('KeyO')
+    };
+  }
+
+  dispose() {
+    window.removeEventListener('keydown', this._onKeyDown);
+    window.removeEventListener('keyup', this._onKeyUp);
+  }
+}
+'@
+
+Add-GameFile "src/ui/HubHUD.js" @'
+import { t } from '../settings/i18n.js';
+
+export class HubHUD {
+  constructor(container, { saveManager, settingsManager, audioEngine }) {
+    this.container = container;
+    this.saveManager = saveManager;
+    this.settingsManager = settingsManager;
+    this.audioEngine = audioEngine;
+
+    this._render();
+    this._bindEvents();
+  }
+
+  get lang() {
+    return this.settingsManager.settings.language;
+  }
+
+  _render() {
+    const save = this.saveManager.data;
+    const charStats = save.characters[save.profile.selectedCharacter] || { level: 1, xp: 0, xpToNext: 100 };
+    const xpPct = Math.min(100, Math.round((charStats.xp / charStats.xpToNext) * 100));
+
+    this.container.innerHTML = `
+      <div class="hud-topbar">
+        <div class="profile-card hud-interactive">
+          <div class="profile-avatar">N</div>
+          <div class="profile-meta">
+            <div class="profile-name-row">
+              <span>${save.profile.playerName}</span>
+              <span class="badge-lv">LV ${charStats.level}</span>
+              <span class="badge-placeholder" id="lbl-placeholder">${t(this.lang, 'placeholderTag')}</span>
+            </div>
+            <div class="xp-bar"><div class="xp-fill" style="width:${xpPct}%"></div></div>
+            <div class="profile-coins">🪙 ${save.profile.coins}</div>
+          </div>
+        </div>
+
+        <div class="topbar-right">
+          <div class="telemetry-pill" id="telemetry-pill">FPS: 60 | 16.7ms<br>Calls: 0 | Tri: 0</div>
+          <button class="icon-btn primary hud-interactive" id="btn-open-settings">⚙ ${t(this.lang, 'settings')}</button>
+        </div>
+      </div>
+
+      <div class="hub-menu-strip">
+        <button class="mode-btn hud-interactive" data-phase="Phase 5"><span>${t(this.lang, 'modes.rank')}</span><span class="mode-tag">P5</span></button>
+        <button class="mode-btn hud-interactive" data-phase="Phase 5"><span>${t(this.lang, 'modes.classic')}</span><span class="mode-tag">P5</span></button>
+        <button class="mode-btn hud-interactive" data-phase="Phase 9"><span>${t(this.lang, 'modes.lan')}</span><span class="mode-tag">P9</span></button>
+        <button class="mode-btn hud-interactive" data-phase="Phase 5"><span>${t(this.lang, 'modes.training')}</span><span class="mode-tag">P5</span></button>
+        <button class="mode-btn hud-interactive" data-phase="Phase 6"><span>${t(this.lang, 'modes.shop')}</span><span class="mode-tag">P6</span></button>
+        <button class="mode-btn hud-interactive" data-phase="Phase 6"><span>${t(this.lang, 'modes.missions')}</span><span class="mode-tag">P6</span></button>
+        <button class="mode-btn hud-interactive" data-phase="Phase 6"><span>${t(this.lang, 'modes.profile')}</span><span class="mode-tag">P6</span></button>
+      </div>
+
+      <div class="modal-backdrop hidden" id="modal-backdrop">
+        <div class="modal-card" id="modal-content"></div>
+      </div>
+    `;
+
+    this.telemetryEl = this.container.querySelector('#telemetry-pill');
+    this.modalBackdrop = this.container.querySelector('#modal-backdrop');
+    this.modalContent = this.container.querySelector('#modal-content');
+  }
+
+  _bindEvents() {
+    this.container.querySelector('#btn-open-settings').addEventListener('click', () => {
+      this.audioEngine.playSfx('click');
+      this.openSettingsModal();
+    });
+
+    this.container.querySelectorAll('.mode-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.audioEngine.playSfx('click');
+        this.openPhaseNotice(btn.querySelector('span').textContent, btn.dataset.phase);
+      });
+    });
+
+    this.modalBackdrop.addEventListener('click', (e) => {
+      if (e.target === this.modalBackdrop) this.closeModal();
+    });
+  }
+
+  updateTelemetry(stats) {
+    if (!this.telemetryEl) return;
+    this.telemetryEl.innerHTML = `FPS: ${stats.fps} | ${stats.frameTimeMs}ms<br>Calls: ${stats.calls} | Tri: ${stats.triangles}`;
+  }
+
+  openPhaseNotice(title, phaseLabel) {
+    this.modalContent.innerHTML = `
+      <div class="modal-header">
+        <h3 class="modal-title">${title} (${phaseLabel})</h3>
+        <button class="icon-btn" id="modal-close">${t(this.lang, 'close')}</button>
+      </div>
+      <p style="font-size:14px; line-height:1.5;">${t(this.lang, 'phaseNoticeBody')}</p>
+    `;
+    this.modalContent.querySelector('#modal-close').addEventListener('click', () => this.closeModal());
+    this.modalBackdrop.classList.remove('hidden');
+  }
+
+  openSettingsModal() {
+    const s = this.settingsManager.settings;
+    this.modalContent.innerHTML = `
+      <div class="modal-header">
+        <h3 class="modal-title">⚙ ${t(this.lang, 'settings')}</h3>
+        <button class="icon-btn" id="modal-close">${t(this.lang, 'close')}</button>
+      </div>
+
+      <div class="setting-row">
+        <label>${t(this.lang, 'language')}</label>
+        <select id="set-lang">
+          <option value="uz" ${s.language === 'uz' ? 'selected' : ''}>O‘zbekcha</option>
+          <option value="ru" ${s.language === 'ru' ? 'selected' : ''}>Русский</option>
+          <option value="en" ${s.language === 'en' ? 'selected' : ''}>English</option>
+        </select>
+      </div>
+
+      <div class="setting-row">
+        <label>${t(this.lang, 'graphics')}</label>
+        <select id="set-gfx">
+          <option value="ULTRA" ${s.graphics === 'ULTRA' ? 'selected' : ''}>ULTRA</option>
+          <option value="HIGH" ${s.graphics === 'HIGH' ? 'selected' : ''}>HIGH</option>
+          <option value="MEDIUM" ${s.graphics === 'MEDIUM' ? 'selected' : ''}>MEDIUM</option>
+        </select>
+      </div>
+
+      <div class="setting-row">
+        <label>${t(this.lang, 'targetFps')}</label>
+        <select id="set-fps">
+          <option value="30" ${s.targetFps === 30 ? 'selected' : ''}>30 FPS</option>
+          <option value="60" ${s.targetFps === 60 ? 'selected' : ''}>60 FPS</option>
+          <option value="120" ${s.targetFps === 120 ? 'selected' : ''}>120 FPS (120Hz)</option>
+        </select>
+      </div>
+
+      <div class="setting-row">
+        <label>${t(this.lang, 'masterVol')}</label>
+        <input type="range" id="set-master" min="0" max="1" step="0.05" value="${s.audio.master}" />
+      </div>
+
+      <div class="setting-row">
+        <label>${t(this.lang, 'sfxVol')}</label>
+        <input type="range" id="set-sfx" min="0" max="1" step="0.05" value="${s.audio.sfx}" />
+      </div>
+
+      <div class="setting-row">
+        <label>${t(this.lang, 'btnSize')}</label>
+        <input type="range" id="set-btn-scale" min="0.75" max="1.3" step="0.05" value="${s.controls.buttonScale}" />
+      </div>
+
+      <div class="setting-row">
+        <label>${t(this.lang, 'camSens')}</label>
+        <input type="range" id="set-cam-sens" min="0.5" max="2.0" step="0.1" value="${s.controls.cameraSensitivity}" />
+      </div>
+
+      <div class="btn-row">
+        <button class="icon-btn" id="btn-export-save">${t(this.lang, 'exportSave')}</button>
+        <button class="icon-btn" style="border-color:#e63946" id="btn-reset-save">${t(this.lang, 'resetSave')}</button>
+      </div>
+    `;
+
+    this.modalContent.querySelector('#modal-close').addEventListener('click', () => this.closeModal());
+
+    this.modalContent.querySelector('#set-lang').addEventListener('change', (e) => {
+      this.settingsManager.update({ language: e.target.value });
+      this._render();
+      this._bindEvents();
+      this.openSettingsModal();
+    });
+
+    this.modalContent.querySelector('#set-gfx').addEventListener('change', (e) => {
+      this.settingsManager.update({ graphics: e.target.value });
+    });
+
+    this.modalContent.querySelector('#set-fps').addEventListener('change', (e) => {
+      this.settingsManager.update({ targetFps: Number(e.target.value) });
+    });
+
+    this.modalContent.querySelector('#set-master').addEventListener('input', (e) => {
+      this.settingsManager.update({ audio: { master: Number(e.target.value) } });
+    });
+
+    this.modalContent.querySelector('#set-sfx').addEventListener('input', (e) => {
+      this.settingsManager.update({ audio: { sfx: Number(e.target.value) } });
+    });
+
+    this.modalContent.querySelector('#set-btn-scale').addEventListener('input', (e) => {
+      this.settingsManager.update({ controls: { buttonScale: Number(e.target.value) } });
+    });
+
+    this.modalContent.querySelector('#set-cam-sens').addEventListener('input', (e) => {
+      this.settingsManager.update({ controls: { cameraSensitivity: Number(e.target.value) } });
+    });
+
+    this.modalContent.querySelector('#btn-export-save').addEventListener('click', () => {
+      const json = this.saveManager.exportBackup();
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'ultra-ninja-storm-backup.json';
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    this.modalContent.querySelector('#btn-reset-save').addEventListener('click', () => {
+      this.saveManager.reset();
+      window.location.reload();
+    });
+
+    this.modalBackdrop.classList.remove('hidden');
+  }
+
+  closeModal() {
+    this.modalBackdrop.classList.add('hidden');
+  }
+}
+'@
+
+Add-GameFile "src/core/GameApp.js" @'
+import * as THREE from 'three';
+import { EventBus } from './EventBus.js';
+import { detectDeviceCapabilities } from './DeviceProfiler.js';
+import { SaveManager } from '../storage/SaveManager.js';
+import { SettingsManager } from '../settings/SettingsManager.js';
+import { AudioEngine } from '../audio/AudioEngine.js';
+import { RendererManager } from '../engine/RendererManager.js';
+import { PerformanceMonitor } from '../engine/PerformanceMonitor.js';
+import { KonohaHubScene } from '../scenes/KonohaHubScene.js';
+import { PlaceholderNinjaRig } from '../characters/PlaceholderNinjaRig.js';
+import { ThirdPersonCamera } from '../camera/ThirdPersonCamera.js';
+import { TouchControls } from '../ui/TouchControls.js';
+import { HubHUD } from '../ui/HubHUD.js';
+
+export class GameApp {
+  constructor() {
+    this.caps = detectDeviceCapabilities();
+    this.eventBus = new EventBus();
+    this.saveManager = new SaveManager(this.caps.recommendedQuality);
+    this.settingsManager = new SettingsManager(this.saveManager, this.eventBus);
+    this.audioEngine = new AudioEngine();
+    this.perfMonitor = new PerformanceMonitor();
+
+    const settings = this.settingsManager.settings;
+    this.audioEngine.applySettings(settings.audio);
+
+    const canvasContainer = document.getElementById('canvas-container');
+    const touchLayer = document.getElementById('touch-layer');
+    const hudLayer = document.getElementById('hud-layer');
+
+    this.rendererManager = new RendererManager(canvasContainer, settings.graphics);
+
+    const aspect = (canvasContainer.clientWidth || window.innerWidth) / (canvasContainer.clientHeight || window.innerHeight);
+    this.camera = new THREE.PerspectiveCamera(58, aspect, 0.2, 240);
+
+    this.hubScene = new KonohaHubScene(settings.graphics);
+    this.playerRig = new PlaceholderNinjaRig();
+    this.playerRig.group.position.set(0, 0, 8);
+    this.hubScene.scene.add(this.playerRig.group);
+
+    this.thirdPersonCam = new ThirdPersonCamera(this.camera, this.rendererManager.renderer.domElement);
+    this.thirdPersonCam.setSensitivity(settings.controls.cameraSensitivity);
+
+    this.touchControls = new TouchControls(touchLayer, settings.language, settings.controls.buttonScale);
+    this.hud = new HubHUD(hudLayer, {
+      saveManager: this.saveManager,
+      settingsManager: this.settingsManager,
+      audioEngine: this.audioEngine
+    });
+
+    this.velY = 0;
+    this.grounded = true;
+    this.prevJump = false;
+    this.prevAttack = false;
+
+    this._onResize = () => {
+      const w = canvasContainer.clientWidth || window.innerWidth;
+      const h = canvasContainer.clientHeight || window.innerHeight;
+      this.camera.aspect = w / h;
+      this.camera.updateProjectionMatrix();
+    };
+    window.addEventListener('resize', this._onResize);
+
+    this.eventBus.on('settings:changed', (next) => {
+      this.rendererManager.applyQuality(next.graphics);
+      this.hubScene.applyQuality(next.graphics);
+      this.audioEngine.applySettings(next.audio);
+      this.touchControls.refreshLocale(next.language);
+      this.touchControls.setButtonScale(next.controls.buttonScale);
+      this.thirdPersonCam.setSensitivity(next.controls.cameraSensitivity);
+    });
+
+    this.lastFrameTime = performance.now();
+    this.rafId = null;
+  }
+
+  start() {
+    const loop = (now) => {
+      this.rafId = requestAnimationFrame(loop);
+
+      const targetFps = this.settingsManager.settings.targetFps || 60;
+      const minFrameMs = targetFps >= 120 ? 0 : 1000 / targetFps;
+      const elapsedMs = now - this.lastFrameTime;
+
+      if (minFrameMs > 0 && elapsedMs < minFrameMs * 0.9) {
+        return;
+      }
+
+      const dt = Math.min(elapsedMs / 1000, 0.05);
+      this.lastFrameTime = now;
+
+      this._updateSimulation(dt);
+      this.rendererManager.render(this.hubScene.scene, this.camera);
+
+      const stats = this.perfMonitor.sample(now, this.rendererManager.getInfo());
+      this.hud.updateTelemetry(stats);
+    };
+
+    this.rafId = requestAnimationFrame(loop);
+  }
+
+  _updateSimulation(dt) {
+    const input = this.touchControls.getInputState();
+
+    const camYaw = this.thirdPersonCam.getYaw();
+    const forwardX = -Math.sin(camYaw);
+    const forwardZ = -Math.cos(camYaw);
+    const rightX = Math.cos(camYaw);
+    const rightZ = -Math.sin(camYaw);
+
+    const mx = rightX * input.moveX + forwardX * (-input.moveY);
+    const mz = rightZ * input.moveX + forwardZ * (-input.moveY);
+    const len = Math.hypot(mx, mz);
+
+    const maxSpeed = input.sprint ? 8.6 : 4.8;
+    let currentSpeed = 0;
+
+    if (len > 0.05 && !input.guard) {
+      const nx = mx / len;
+      const nz = mz / len;
+      currentSpeed = maxSpeed * Math.min(1, len);
+
+      this.playerRig.group.position.x += nx * currentSpeed * dt;
+      this.playerRig.group.position.z += nz * currentSpeed * dt;
+
+      const targetRotY = Math.atan2(nx, nz);
+      let diff = targetRotY - this.playerRig.group.rotation.y;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      this.playerRig.group.rotation.y += diff * Math.min(1, 14 * dt);
+    }
+
+    if (input.jump && !this.prevJump && this.grounded) {
+      this.velY = 8.4;
+      this.grounded = false;
+      this.audioEngine.playSfx('jump');
+    }
+    this.prevJump = input.jump;
+
+    if (!this.grounded) {
+      this.velY -= 22 * dt;
+      this.playerRig.group.position.y += this.velY * dt;
+      if (this.playerRig.group.position.y <= 0) {
+        this.playerRig.group.position.y = 0;
+        this.velY = 0;
+        this.grounded = true;
+      }
+    }
+
+    if (input.attack && !this.prevAttack) {
+      this.playerRig.triggerAttack();
+      this.audioEngine.playSfx('attack');
+    }
+    this.prevAttack = input.attack;
+
+    this.hubScene.resolveMovement(this.playerRig.group.position);
+
+    this.playerRig.update(dt, {
+      speed: currentSpeed,
+      grounded: this.grounded,
+      guarding: input.guard,
+      chakraCharging: input.chakra
+    });
+
+    this.thirdPersonCam.update(dt, this.playerRig.group.position);
+  }
+}
+'@
+
+Add-GameFile "src/main.js" @'
+import './styles/main.css';
+import { GameApp } from './core/GameApp.js';
+
+const app = new GameApp();
+app.start();
+'@
+
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$srcDir = Join-Path (Get-Location) $project
+$zipFile = Join-Path (Get-Location) "$project.zip"
+[System.IO.Compression.ZipFile]::CreateFromDirectory($srcDir, $zipFile, [System.IO.Compression.CompressionLevel]::Optimal, $true)
+Write-Host "TAYYOR! Papka va ZIP yaratildi: $zipFile" -ForegroundColor Green
